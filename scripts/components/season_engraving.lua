@@ -191,14 +191,20 @@ function SeasonEngraving:ApplySpringEffects()
         print("警告：角色没有moisture组件")
     end
 
-    -- 春季：不需要工作，开始工作瞬间直接完成采摘/采矿/砍伐
-    local startwork_fn = function(worker, data)
-        if not TheWorld.ismastersim then return end
-        if worker ~= inst then return end
+    -- 春季：一击完成砍伐/采矿 + 即时采摘
+    -- 通过工作倍率与快速采摘标签实现，更稳健
+    if inst.components.workmultiplier then
+        inst.components.workmultiplier:AddMultiplier(ACTIONS.CHOP, 999, "season_spring")
+        inst.components.workmultiplier:AddMultiplier(ACTIONS.MINE, 999, "season_spring")
+    end
+    inst:AddTag("fastpicker")
+    inst:AddTag("farmplantfastpicker")
+
+    -- 兜底：有些目标/流程不走倍率，这里保留一次 working 监听，确保第一下强制完成
+    local working_fn = function(worker, data)
+        if not TheWorld.ismastersim or worker ~= inst then return end
         if not (data and data.target and data.action) then return end
-        local target = data.target
-        local action = data.action
-        -- 只处理典型的工作类动作：采摘/砍伐/采矿
+        local target, action = data.target, data.action
         if action == ACTIONS.PICK then
             if target.components and target.components.pickable and target.components.pickable:CanBePicked() then
                 target.components.pickable:Pick(inst)
@@ -206,15 +212,13 @@ function SeasonEngraving:ApplySpringEffects()
         elseif action == ACTIONS.CHOP or action == ACTIONS.MINE then
             if target.components and target.components.workable and target.components.workable:CanBeWorked() then
                 local left = target.components.workable:GetWorkLeft() or 1
-                if left > 0 then
-                    target.components.workable:WorkedBy(inst, left)
-                end
+                if left > 0 then target.components.workable:WorkedBy(inst, left) end
             end
         end
     end
-    self.event_listeners.startwork = startwork_fn
-    inst:ListenForEvent("startwork", startwork_fn, inst)
-    print("春季效果：开始工作瞬间直接完成（采摘/砍伐/采矿）")
+    self.event_listeners.working = working_fn
+    inst:ListenForEvent("working", working_fn, inst)
+    print("春季效果：一击完成砍伐/采矿 + 即时采摘")
 
     -- 潮湿理智损失-50%
     -- 可以考虑通过监听sanity变化事件来实现
@@ -411,8 +415,8 @@ function SeasonEngraving:ApplyWinterEffects()
         if data and data.target then
             local target = data.target
             -- 确保目标是敌对生物且有移动组件
-            if target.components.locomotor and target.components.combat and
-               not target:HasTag("player") and not target:HasTag("structure") then
+            if (target.components and target.components.locomotor) and (target.components and target.components.combat or target:HasTag("_combat"))
+               and not target:HasTag("player") and not target:HasTag("structure") then
 
                 -- 应用减速效果
                 local slow_mult = target:HasTag("epic") and 0.85 or 0.8 -- Boss减速15%，普通敌人20%
@@ -499,11 +503,18 @@ function SeasonEngraving:RemoveSeasonEffects()
         print("恢复防水属性")
     end
 
+    -- 春季附加：移除快速采集与工作倍率
+    inst:RemoveTag("fastpicker")
+    if inst.components.workmultiplier then
+        inst.components.workmultiplier:RemoveMultiplier(ACTIONS.CHOP, "season_spring")
+        inst.components.workmultiplier:RemoveMultiplier(ACTIONS.MINE, "season_spring")
+    end
+
     -- 移除事件监听 - 使用保存的函数引用
     if self.event_listeners then
-        if self.event_listeners.startwork then
-            inst:RemoveEventCallback("startwork", self.event_listeners.startwork, inst)
-            self.event_listeners.startwork = nil
+        if self.event_listeners.working then
+            inst:RemoveEventCallback("working", self.event_listeners.working, inst)
+            self.event_listeners.working = nil
         end
         if self.event_listeners.finishedwork then
             inst:RemoveEventCallback("finishedwork", self.event_listeners.finishedwork, inst)

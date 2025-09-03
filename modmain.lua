@@ -1,10 +1,132 @@
 PrefabFiles = {
 	"esctemplate",  --人物代码文件
 	"esctemplate_none",  --人物皮肤
+	"season_seal_spring",
+	"season_seal_summer",
+	"season_seal_autumn",
+	"season_seal_winter",
 }
 
 -- 加载组件
 GLOBAL.require("components/season_engraving")
+
+-- 常用全局（只保留必要的）
+local STRINGS = GLOBAL.STRINGS
+
+-- 物品与配方
+local Ingredient = GLOBAL.Ingredient
+local TECH = GLOBAL.TECH
+local RECIPETABS = GLOBAL.RECIPETABS or GLOBAL.RECIPE_TABS -- 兼容不同版本
+
+-- 兼容包装：优先使用 AddRecipe2（DST 新API），否则降级到 AddRecipe（旧API）
+-- 注意：直接访问 GLOBAL.AddRecipe2 在 strict 模式下会报“未声明”，需用 rawget 安全获取
+local _addrecipe2 = GLOBAL.rawget(GLOBAL, "AddRecipe2")
+local _addrecipe  = GLOBAL.rawget(GLOBAL, "AddRecipe")
+
+local function add_recipe(name, ingredients, tech, config)
+    if _addrecipe2 then
+        return _addrecipe2(name, ingredients, tech, config, config and config.filters)
+    end
+    -- 旧版 AddRecipe 路径
+    local product = (config and config.product) or name
+    local builder_tag = config and config.builder_tag
+    local nounlock = config and config.nounlock
+    local atlas = config and config.atlas
+    local image = config and config.image
+
+    local testfn = config and config.testfn
+    local build_mode = config and config.build_mode
+    local build_distance = config and config.build_distance
+    -- AddRecipe(name, ingredients, tab, level, placer, min_spacing, nounlock, numtogive, builder_tag, atlas, image, testfn, product, build_mode, build_distance)
+    if _addrecipe then
+        return _addrecipe(product, ingredients, RECIPETABS.SCIENCE, tech, nil, nil, nounlock, nil, builder_tag, atlas, image, testfn, product, build_mode, build_distance)
+    end
+    -- 如果两个接口都不存在，打印提示避免报错
+    print("[SeasonWorkshop] 警告：未找到 AddRecipe/AddRecipe2 API，无法注册配方 " .. tostring(name))
+end
+
+-- 简单的季节制作栏过滤器（如需单独tab，可在此扩展）
+local SEASON_FILTER = "SEASON"
+
+-- 名称与描述
+STRINGS.NAMES.SEASON_SEAL_SPRING = "春之符印"
+STRINGS.NAMES.SEASON_SEAL_SUMMER = "夏之符印"
+STRINGS.NAMES.SEASON_SEAL_AUTUMN = "秋之符印"
+STRINGS.NAMES.SEASON_SEAL_WINTER = "冬之符印"
+STRINGS.RECIPE_DESC.SEASON_SEAL_SPRING = "切换刻印至春。"
+STRINGS.RECIPE_DESC.SEASON_SEAL_SUMMER = "切换刻印至夏。"
+STRINGS.RECIPE_DESC.SEASON_SEAL_AUTUMN = "切换刻印至秋。"
+STRINGS.RECIPE_DESC.SEASON_SEAL_WINTER = "切换刻印至冬。"
+
+-- 物品检查台词（通用角色）
+STRINGS.CHARACTERS.GENERIC.DESCRIBE.SEASON_SEAL_SPRING = "蕴含春之气息的符印。使用后将刻印切换为春。"
+STRINGS.CHARACTERS.GENERIC.DESCRIBE.SEASON_SEAL_SUMMER = "炙热的夏之符印，握在手里都觉得发烫。"
+STRINGS.CHARACTERS.GENERIC.DESCRIBE.SEASON_SEAL_AUTUMN = "丰收的气息在涌动。切换刻印至秋。"
+STRINGS.CHARACTERS.GENERIC.DESCRIBE.SEASON_SEAL_WINTER = "寒意凛冽的冬之符印，触碰都觉得冰凉。"
+
+-- 季节符印配方（使用RegisterInventoryItemAtlas注册的图片）
+add_recipe("season_seal_spring",
+    { Ingredient("papyrus", 1), Ingredient("cutgrass", 2) },
+    TECH.SCIENCE_ONE,
+    { builder_tag = "season_crafter", nounlock = false, product = "season_seal_spring", filters = { SEASON_FILTER }, atlas = "images/inventoryimages/season_seal_spring.xml", image = "season_seal_spring.tex" }
+)
+add_recipe("season_seal_summer",
+    { Ingredient("papyrus", 1), Ingredient("cutgrass", 2) },
+    TECH.SCIENCE_ONE,
+    { builder_tag = "season_crafter", nounlock = false, product = "season_seal_summer", filters = { SEASON_FILTER }, atlas = "images/inventoryimages/season_seal_summer.xml", image = "season_seal_summer.tex" }
+)
+add_recipe("season_seal_autumn",
+    { Ingredient("papyrus", 1), Ingredient("cutgrass", 2) },
+    TECH.SCIENCE_ONE,
+    { builder_tag = "season_crafter", nounlock = false, product = "season_seal_autumn", filters = { SEASON_FILTER }, atlas = "images/inventoryimages/season_seal_autumn.xml", image = "season_seal_autumn.tex" }
+)
+add_recipe("season_seal_winter",
+    { Ingredient("papyrus", 1), Ingredient("cutgrass", 2) },
+    TECH.SCIENCE_ONE,
+    { builder_tag = "season_crafter", nounlock = false, product = "season_seal_winter", filters = { SEASON_FILTER }, atlas = "images/inventoryimages/season_seal_winter.xml", image = "season_seal_winter.tex" }
+)
+
+
+-- 自定义“使用”动作，确保可靠触发
+local SEASONSEAL_USE = AddAction("SEASONSEAL_USE", "使用", function(act)
+    local item = act.invobject or act.target
+    local doer = act.doer
+    if item ~= nil and doer ~= nil and item.components ~= nil and item.components.useableitem ~= nil then
+        -- 直接调用 OnUse 函数，不通过 StartUsingItem（避免动作）
+        if item.components.useableitem.onusefn then
+            item.components.useableitem.onusefn(item, doer)
+        end
+        return true
+    end
+    return false
+end)
+
+-- 绑定到状态机，但不做动作（学习模板：直接返回成功，无动画）
+AddStategraphActionHandler("wilson", GLOBAL.ActionHandler(SEASONSEAL_USE, "give"))
+AddStategraphActionHandler("wilson_client", GLOBAL.ActionHandler(SEASONSEAL_USE, "give"))
+
+-- 让季节符印在背包中右键显示“使用”（仅季匠可见）
+local ACTIONS = GLOBAL.ACTIONS
+-- 注意：绑定到 inventoryitem（有客户端副本的组件），确保客户端能显示动作
+AddComponentAction("INVENTORY", "inventoryitem", function(inst, doer, actions, right)
+    -- INVENTORY 场景下 right 参数通常为 nil，默认就是右键动作
+    if inst:HasTag("season_seal") and doer ~= nil and doer:HasTag("season_crafter") then
+        table.insert(actions, SEASONSEAL_USE)
+    end
+end)
+
+-- 在地上（SCENE）也允许右键“使用”
+-- SCENE 签名：function(inst, doer, actions, right)
+AddComponentAction("SCENE", "inventoryitem", function(inst, doer, actions, right)
+    if right and inst:HasTag("season_seal") and doer ~= nil and doer:HasTag("season_crafter") then
+        table.insert(actions, SEASONSEAL_USE)
+    end
+end)
+
+-- 确保 USEITEM 有状态机处理（执行“使用”动作）
+AddStategraphActionHandler("wilson", GLOBAL.ActionHandler(GLOBAL.ACTIONS.USEITEM, "doshortaction"))
+AddStategraphActionHandler("wilson_client", GLOBAL.ActionHandler(GLOBAL.ACTIONS.USEITEM, "doshortaction"))
+
 ---对比老版本 主要是增加了names图片 人物检查图标 还有人物的手臂修复（增加了上臂）
 --人物动画里面有个SWAP_ICON 里面的图片是在检查时候人物头像那里显示用的
 
@@ -17,34 +139,34 @@ Assets = {
 
     Asset( "IMAGE", "images/selectscreen_portraits/esctemplate.tex" ), --单机选人界面
     Asset( "ATLAS", "images/selectscreen_portraits/esctemplate.xml" ),
-	
+
     Asset( "IMAGE", "images/selectscreen_portraits/esctemplate_silho.tex" ), --单机未解锁界面
     Asset( "ATLAS", "images/selectscreen_portraits/esctemplate_silho.xml" ),
 
     Asset( "IMAGE", "bigportraits/esctemplate.tex" ), --人物大图（方形的那个）
     Asset( "ATLAS", "bigportraits/esctemplate.xml" ),
-	
+
 	Asset( "IMAGE", "images/map_icons/esctemplate.tex" ), --小地图
 	Asset( "ATLAS", "images/map_icons/esctemplate.xml" ),
-	
+
 	Asset( "IMAGE", "images/avatars/avatar_esctemplate.tex" ), --tab键人物列表显示的头像
     Asset( "ATLAS", "images/avatars/avatar_esctemplate.xml" ),
-	
+
 	Asset( "IMAGE", "images/avatars/avatar_ghost_esctemplate.tex" ),--tab键人物列表显示的头像（死亡）
     Asset( "ATLAS", "images/avatars/avatar_ghost_esctemplate.xml" ),
-	
+
 	Asset( "IMAGE", "images/avatars/self_inspect_esctemplate.tex" ), --人物检查按钮的图片
     Asset( "ATLAS", "images/avatars/self_inspect_esctemplate.xml" ),
-	
+
 	Asset( "IMAGE", "images/names_esctemplate.tex" ),  --人物名字
     Asset( "ATLAS", "images/names_esctemplate.xml" ),
-	
+
     Asset( "IMAGE", "bigportraits/esctemplate_none.tex" ),  --人物大图（椭圆的那个）
     Asset( "ATLAS", "bigportraits/esctemplate_none.xml" ),
 
 --[[---注意事项
 1、目前官方自从熔炉之后人物的界面显示用的都是那个椭圆的图
-2、官方人物目前的图片跟名字是分开的 
+2、官方人物目前的图片跟名字是分开的
 3、names_esctemplate 和 esctemplate_none 这两个文件需要特别注意！！！
 这两文件每一次重新转换之后！需要到对应的xml里面改对应的名字 否则游戏里面无法显示
 具体为：
@@ -54,8 +176,53 @@ Assets = {
 	]]
 }
 
+-- Season seals inventory icons (按模板标准路径)
+-- 符印资源图片资源
+Assets[#Assets+1] = Asset("IMAGE", "images/inventoryimages/season_seal_spring.tex")
+Assets[#Assets+1] = Asset("ATLAS", "images/inventoryimages/season_seal_spring.xml")
+Assets[#Assets+1] = Asset("IMAGE", "images/inventoryimages/season_seal_summer.tex")
+Assets[#Assets+1] = Asset("ATLAS", "images/inventoryimages/season_seal_summer.xml")
+Assets[#Assets+1] = Asset("IMAGE", "images/inventoryimages/season_seal_autumn.tex")
+Assets[#Assets+1] = Asset("ATLAS", "images/inventoryimages/season_seal_autumn.xml")
+Assets[#Assets+1] = Asset("IMAGE", "images/inventoryimages/season_seal_winter.tex")
+Assets[#Assets+1] = Asset("ATLAS", "images/inventoryimages/season_seal_winter.xml")
+
+-- 地图图标资源
+Assets[#Assets+1] = Asset("IMAGE", "images/map_icons/season_seal_spring.tex")
+Assets[#Assets+1] = Asset("ATLAS", "images/map_icons/season_seal_spring.xml")
+Assets[#Assets+1] = Asset("IMAGE", "images/map_icons/season_seal_summer.tex")
+Assets[#Assets+1] = Asset("ATLAS", "images/map_icons/season_seal_summer.xml")
+Assets[#Assets+1] = Asset("IMAGE", "images/map_icons/season_seal_autumn.tex")
+Assets[#Assets+1] = Asset("ATLAS", "images/map_icons/season_seal_autumn.xml")
+Assets[#Assets+1] = Asset("IMAGE", "images/map_icons/season_seal_winter.tex")
+Assets[#Assets+1] = Asset("ATLAS", "images/map_icons/season_seal_winter.xml")
+
+-- 通用制作栏图片atlas（从优秀mod模板复制）
+Assets[#Assets+1] = Asset("IMAGE", "images/monkey_king_item.tex")
+Assets[#Assets+1] = Asset("ATLAS", "images/monkey_king_item.xml")
+
+-- 符印动画文件（从优秀mod模板复制）
+Assets[#Assets+1] = Asset("ANIM", "anim/season_seal_spring.zip")
+Assets[#Assets+1] = Asset("ANIM", "anim/season_seal_summer.zip")
+Assets[#Assets+1] = Asset("ANIM", "anim/season_seal_autumn.zip")
+Assets[#Assets+1] = Asset("ANIM", "anim/season_seal_winter.zip")
+
+-- 关键：注册制作栏图片显示（学习人物mod模板的做法）
+RegisterInventoryItemAtlas("images/inventoryimages/season_seal_spring.xml", "season_seal_spring.tex")
+RegisterInventoryItemAtlas("images/inventoryimages/season_seal_summer.xml", "season_seal_summer.tex")
+RegisterInventoryItemAtlas("images/inventoryimages/season_seal_autumn.xml", "season_seal_autumn.tex")
+RegisterInventoryItemAtlas("images/inventoryimages/season_seal_winter.xml", "season_seal_winter.tex")
+
+-- 注册配方/制作栏贴图（按模板标准做法）
+local season_seal_items = {"season_seal_spring", "season_seal_summer", "season_seal_autumn", "season_seal_winter"}
+for _, item_name in ipairs(season_seal_items) do
+    RegisterInventoryItemAtlas("images/inventoryimages/"..item_name..".xml", item_name..".tex")
+end
+
+Assets[#Assets+1] = Asset("ATLAS", "images/inventoryimages/season_seal_winter.xml")
+
+
 local require = GLOBAL.require
-local STRINGS = GLOBAL.STRINGS
 
 GLOBAL.PREFAB_SKINS["esctemplate"] = {   --修复人物大图显示
 	"esctemplate_none",
